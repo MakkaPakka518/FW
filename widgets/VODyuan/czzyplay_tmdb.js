@@ -1,11 +1,12 @@
 WidgetMetadata = {
-  id: 'czzyplay.makka', title: '资源聚合', author: '𝙈𝙖𝙠𝙠𝙖𝙋𝙖𝙠𝙠𝙖', version: '1.0.1', requiredVersion: '0.0.1',
+  id: 'czzyplay.makka', title: '资源聚合', author: '𝙈𝙖𝙠𝙠𝙖𝙋𝙖𝙠𝙠𝙖', version: '1.0.3', requiredVersion: '0.0.7',
+  contentType: 'video', continuousPlay: true,
   iconurl: 'https://raw.githubusercontent.com/MakkaPakka518/Icon/refs/heads/main/Rex_White.png',
-  description: '播放资源聚合：分类片库、搜索、详情选集与 HLS 播放，可设置前置代理；支持按 TMDB 聚合到 Rex/Forward 详情页。',
-  site: 'https://t.me/MakkaPakkaOvO',detailCacheDuration: 0,
+  description: '播放资源聚合：分类片库、搜索、详情选集与 HLS 播放，可设置前置代理；自动从 HLS 清单识别画质（4K/1080P/720P）；支持按 TMDB 聚合到 Rex/Forward 详情页。',
+  site: 'https://t.me/MakkaPakkaOvO', detailCacheDuration: 300,
   globalParams: [{name: 'proxy', title: '前置代理根地址（可选）', type: 'input', value: '',
     description: '填写后所有请求使用「代理根地址/完整目标网址」，不回退直连。代理须中转重定向、支持 Range，并重写 HLS 清单。'}],
-  modules: [{id: 'catalog', title: '资源片库', functionName: 'loadList', cacheDuration: 0, params: [
+  modules: [{id: 'catalog', title: '资源片库', functionName: 'loadList', cacheDuration: 600, params: [
     {name: 'category', title: '分类', type: 'enumeration', value: 'all', enumOptions: [
       {title: '全部', value: 'all'},
       {title: '电影片', value: '1'},
@@ -59,7 +60,7 @@ WidgetMetadata = {
     {name: 'page', title: '页码', type: 'page'}
   ]},
   {id: 'loadResource', title: '播放资源线路', functionName: 'loadResource', type: 'stream', cacheDuration: 0, params: []}],
-  search: {title: '搜索资源', functionName: 'search', params: [
+  search: {id: 'search', title: '搜索资源', functionName: 'search', params: [
     {name: 'keyword', title: '关键词', type: 'input'},
     {name: 'page', title: '页码', type: 'page'}
   ]}
@@ -71,6 +72,8 @@ const PROXY_KEY = 'vodrealm.proxy';
 const IMAGE_HEADERS = {'User-Agent': UA, Referer: 'https://changzhang.tv/'};
 const MEDIA_HEADERS = {'User-Agent': UA};
 const DETAIL_TTL = 5 * 60 * 1000, DETAIL_MAX = 30;
+// 内存缓存只是进程内加速：调用可能在新运行环境执行，不能依赖它，
+// 正确性只靠重新请求；Rex 层缓存由 detailCacheDuration / cacheDuration 负责。
 const detailCache = new Map();
 const matchCache = new Map();
 
@@ -253,7 +256,8 @@ function shareToPlay(url) {
 /* ---------------------------------------------- TMDB 跨模块聚合匹配
    站点没有 TMDB ID。Rex/Forward 在任意 TMDB 详情页会带 tmdbId/type/season/episode 调用
    loadResource；这里反向用 TMDB 元数据在采集站检索同名条目，校验类型/年份/季，再按集解析。
-   电影按年份（±1）严格校验；剧集要求季号与站内「第N季」一致，找不到对应季则放弃，避免串集。 */
+   电影按年份（±1）严格校验；剧集要求季号与站内「第N季」一致且年份（±1）一致，
+   找不到对应季则放弃，避免串集串片；每关键词最多翻到第 2 页。 */
 function normTitle(value) { return String(value == null ? '' : value).toLowerCase().replace(/[^a-z0-9\u4e00-\u9fa5]+/g, ''); }
 function stripQuality(value) {
   return String(value == null ? '' : value)
@@ -323,19 +327,27 @@ async function matchVodByTmdb(params, p) {
   const queries = [clean(params.seriesName), meta.title, meta.original].filter((value, index, all) => value && all.indexOf(value) === index);
   let best = null, bestScore = 0;
   for (const query of queries) {
-    let data;
-    try { data = await api({ac: 'videolist', wd: query, pg: 1, pagesize: 20}, p); } catch (error) { continue; }
-    for (const vod of data.list) {
-      const score = titleScore(targetBase, baseTitle(vod.vod_name));
-      if (score < 0.72) continue;
-      if (type === 'tv') {
-        if (seasonOf(vod.vod_name) !== season) continue;
-      } else {
-        if (mediaKindOf(vod) !== 'movie' && episodeCount(vod) !== 1) continue;
+    // 每关键词最多翻到第 2 页：第一页没找到足够可信的匹配时再翻一页，
+    // 避免目标排在 20 条之外就直接 miss；已接近满分就不再翻页。
+    for (let pg = 1; pg <= 2; pg++) {
+      let data;
+      try { data = await api({ac: 'videolist', wd: query, pg, pagesize: 20}, p); } catch (error) { break; }
+      if (!data.list.length) break;
+      for (const vod of data.list) {
+        const score = titleScore(targetBase, baseTitle(vod.vod_name));
+        if (score < 0.72) continue;
         const year = Number(String(vod.vod_year || '').slice(0, 4));
-        if (meta.year && year && Math.abs(year - meta.year) > 1) continue;
+        if (type === 'tv') {
+          if (seasonOf(vod.vod_name) !== season) continue;
+          // 剧集也校验年份（±1），避免同名不同年串片；元数据无年份时跳过
+          if (meta.year && year && Math.abs(year - meta.year) > 1) continue;
+        } else {
+          if (mediaKindOf(vod) !== 'movie' && episodeCount(vod) !== 1) continue;
+          if (meta.year && year && Math.abs(year - meta.year) > 1) continue;
+        }
+        if (score > bestScore) { bestScore = score; best = vod; }
       }
-      if (score > bestScore) { bestScore = score; best = vod; }
+      if (best && bestScore >= 0.9) break;
     }
     if (best && bestScore >= 0.999) break;
   }
@@ -359,20 +371,99 @@ function streamsOf(episode, p) {
   }
   return candidates;
 }
-async function buildStreams(candidates, episode, p) {
-  const results = await Promise.all(candidates.map(async source => {
-    try {
-      if (!await available(source.url, p)) return null;
-      const url = via(p, source.url);
-      if (p) await checkHLS(p, url);
-      return {
-        name: '播放资源', description: episode.label + ' · HLS', url,
-        customHeaders: MEDIA_HEADERS, headers: MEDIA_HEADERS, playerType: 'app'
-      };
-    } catch (error) {
-      return {error: clean(error && error.message) || '[资源聚合] 播放线路解析失败'};
+// ---- 画质识别 ----
+// 根因：采集站本身不给画质字段。实测 vod_play_from 只是 "changzhang$$$changzhangm3u8"，
+// 播放地址的标签只是语言（国语/TC中字/英语），vod_remarks 只有 "HD中字"/"TC中字"。
+// 所以 name/description 里从来没有 4K/1080P 这类词，Rex 只能归到"其他"。
+// 别人模块能显示 4K/1080P，是因为它们把画质写进了 name/description，
+// 最可靠的来源是 HLS 主清单里的 #EXT-X-STREAM-INF RESOLUTION=WxH。
+function qualityLabelForHeight(height) {
+  const h = Number(height) || 0;
+  if (h >= 2160) return '4K';
+  if (h >= 1440) return '2K';
+  if (h >= 1080) return '1080P';
+  if (h >= 720) return '720P';
+  if (h >= 480) return '480P';
+  if (h >= 360) return '360P';
+  return '';
+}
+// 主清单可能有多个清晰度档位，取最高档；单档媒体清单没有 RESOLUTION 时返回 ''。
+function qualityFromPlaylist(text) {
+  let bestH = 0, bestBw = 0;
+  const re = /RESOLUTION=(\d+)x(\d+)/g;
+  let m;
+  while ((m = re.exec(String(text || '')))) {
+    const h = Number(m[2]), w = Number(m[1]);
+    const bwM = /BANDWIDTH=(\d+)/.exec(String(text || '').slice(Math.max(0, m.index - 200), m.index));
+    const bw = bwM ? Number(bwM[1]) : 0;
+    if (h > bestH || (h === bestH && bw > bestBw)) { bestH = h; bestBw = bw; }
+  }
+  return qualityLabelForHeight(bestH);
+}
+// 兜底：只在清单里没有 RESOLUTION 时用。数字优先，中文词是行业惯用约数，
+// 只有清单给不出时才用，别把它当成实测分辨率。
+function qualityFromText(text) {
+  const t = String(text || '').toLowerCase();
+  if (/(2160p?|3840|4k|uhd)/.test(t)) return '4K';
+  if (/(1440p?|2560|2k)/.test(t)) return '2K';
+  if (/(1080p?|1920)/.test(t)) return '1080P';
+  if (/(720p?|1280)/.test(t)) return '720P';
+  if (/(480p?|854)/.test(t)) return '480P';
+  if (/蓝光|超清/.test(t)) return '1080P';
+  if (/高清|\bhd\b|hd中字/.test(t)) return '1080P';
+  return '';
+}
+// 无代理时的轻量主清单校验：只确认是点播 HLS 且标签在白名单内，
+// 不递归子清单、不强制代理重写，播放器会自行直连子清单和分片。
+function checkMasterPlaylist(text) {
+  if (!/^\s*#EXTM3U\b/.test(text)) throw Error('[资源聚合] 播放地址未返回 HLS 清单');
+  let master = false, end = false;
+  for (const raw of text.split(/\r?\n/)) {
+    const line = raw.trim();
+    if (!line) continue;
+    if (/^#EXT-X-STREAM-INF:/.test(line)) master = true;
+    if (line === '#EXT-X-ENDLIST') end = true;
+    if (line.startsWith('#EXT-X-')) {
+      const tag = line.split(':')[0].slice(7);
+      if (!/^(?:VERSION|INDEPENDENT-SEGMENTS|START|STREAM-INF|MEDIA|I-FRAME-STREAM-INF|IMAGE-STREAM-INF|SESSION-KEY|KEY|MAP|TARGETDURATION|MEDIA-SEQUENCE|DISCONTINUITY-SEQUENCE|DISCONTINUITY|ENDLIST|PLAYLIST-TYPE|I-FRAMES-ONLY|PROGRAM-DATE-TIME|GAP|BITRATE|BYTERANGE)$/.test(tag)) {
+        throw Error('[资源聚合] 不支持该 HLS 标签：' + tag);
+      }
+    } else if (/^#EXT/i.test(line) && !/^#(?:EXTM3U$|EXTINF:)/.test(line)) {
+      throw Error('[资源聚合] 不支持该 HLS 扩展');
     }
-  }));
+  }
+  if (!master && !end) throw Error('[资源聚合] 仅支持可预检的点播清单');
+}
+async function buildStreams(candidates, episode, p, hint) {
+  // 分批校验线路，每批最多 3 条并行，避免线路多时同时发起大量 HLS 请求
+  const results = [];
+  for (let i = 0; i < candidates.length; i += 3) {
+    const batch = await Promise.all(candidates.slice(i, i + 3).map(async source => {
+      try {
+        // 每条线路只拉一次清单：先校验、再从同一份文本里读画质，不重复请求
+        const url = via(p, source.url);
+        const text = await getText(p, url);
+        if (!/^\s*#EXTM3U\b/.test(text)) return null;
+        if (p) await checkHLS(p, url, new Set(), text);
+        else checkMasterPlaylist(text);
+        // 画质优先级：清单 RESOLUTION > 线路名/集名/备注里的文字
+        const quality = qualityFromPlaylist(text) ||
+          qualityFromText(source.name + ' ' + episode.label + ' ' + (hint || '')) ||
+          qualityFromText(source.url);
+        const line = source.name ? ' · ' + source.name : '';
+        return {
+          // Rex 按 name/description 里的关键词归类画质，两个字段都要带上画质词，
+          // 否则只写"播放资源 · 线路1"会被归到"其他"；画质未知时不编造，只写线路名
+          name: quality ? quality + line : '播放资源' + line,
+          description: episode.label + (quality ? ' · ' + quality : ' · HLS'), url,
+          customHeaders: MEDIA_HEADERS, headers: MEDIA_HEADERS, playerType: 'app'
+        };
+      } catch (error) {
+        return {error: clean(error && error.message) || '[资源聚合] 播放线路解析失败'};
+      }
+    }));
+    results.push(...batch);
+  }
   const streams = results.filter(item => item && item.url);
   if (!streams.length) {
     const failure = results.find(item => item && item.error);
@@ -421,11 +512,12 @@ function childURL(base, ref) {
   }
   return origin + parts.join('/') + ref.slice(path.length);
 }
-async function checkHLS(proxy, entry, seen = new Set()) {
+async function checkHLS(proxy, entry, seen = new Set(), preText) {
   if (seen.has(entry)) return;
   if (seen.size >= 32) throw Error('[资源聚合] HLS 子清单过多');
   seen.add(entry);
-  const text = await getText(proxy, entry);
+  // buildStreams 已拉过顶层清单时直接复用，不再重复请求；递归子清单时再拉
+  const text = preText != null ? preText : await getText(proxy, entry);
   if (!/^\s*#EXTM3U\b/.test(text)) throw Error('[资源聚合] 前置代理未返回 HLS 清单');
   let nextList = false, master = false, end = false;
   const children = new Set();
@@ -487,12 +579,12 @@ async function search(params = {}) {
 async function loadDetail(raw) {
   const {value, params} = target(raw);
   const key = owned(value);
-  if (!key || key.kind !== 'detail') return null;
+  if (!key || key.kind !== 'detail') throw Error('[资源聚合] 无法识别的详情链接');
   try {
     const p = await setting(params, key.via);
     const result = await series(key.id, p);
     const item = itemOf(result.vod, result.episodes, p);
-    if (!item) return null;
+    if (!item) return [];
     item.episodeItems = result.episodes.map((episode, index) => ({
       id: 'vod:play:' + key.id + ':' + (index + 1) + (p ? ':via' : ''),
       link: 'vod:play:' + key.id + ':' + (index + 1) + (p ? ':via' : ''), type: 'url',
@@ -517,15 +609,15 @@ async function loadResource(arg = {}) {
       if (!episode) return [];
       const candidates = streamsOf(episode, p);
       if (!candidates.length) return [];
-      return await buildStreams(candidates, episode, p);
+      return await buildStreams(candidates, episode, p, result.vod.vod_remarks);
     }
     const vod = await matchVodByTmdb(params, p);
-    if (!vod) return [];
+    if (!vod) { console.log('[资源聚合] TMDB 未匹配到资源', {tmdbId: params.tmdbId, type: params.type, season: params.season, episode: params.episode}); return []; }
     const episode = selectEpisode(buildEpisodes(parseGroups(vod)), params);
     if (!episode) return [];
     const candidates = streamsOf(episode, p);
     if (!candidates.length) return [];
-    return await buildStreams(candidates, episode, p);
+    return await buildStreams(candidates, episode, p, vod.vod_remarks);
   } catch (error) {
     throw Error(clean(error && error.message) || '[资源聚合] 播放线路解析失败');
   }
