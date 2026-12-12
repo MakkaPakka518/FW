@@ -1,7 +1,7 @@
 WidgetMetadata = {
-  id: 'gz360.makka', title: '瓜子影视', author: '𝙈𝙖𝙠𝙠𝙖𝙋𝙖𝙠𝙠𝙖', version: '1.0.1', requiredVersion: '0.0.7',
+  id: 'gz360.makka', title: '瓜子影视', author: '𝙈𝙖𝙠𝙠𝙖𝙋𝙖𝙠𝙠𝙖', version: '1.0.2', requiredVersion: '0.0.7',
   contentType: 'video', continuousPlay: true,
-  iconurl: 'https://raw.githubusercontent.com/MakkaPakka518/Icon/refs/heads/main/Rex_White.png',
+  iconurl: 'https://raw.githubusercontent.com/MakkaPakka518/Icon/refs/heads/main/Rex_guazi.png',
   description: '瓜子影视：分类片库、搜索、详情选集与 HLS 播放，可设置前置代理；自动识别画质（4K/1080P/720P）；支持按 TMDB 聚合到 Rex/Forward 详情页。',
   site: 'https://t.me/MakkaPakkaOvO', detailCacheDuration: 300,
   globalParams: [{name: 'proxy', title: '前置代理根地址（可选）', type: 'input', value: '',
