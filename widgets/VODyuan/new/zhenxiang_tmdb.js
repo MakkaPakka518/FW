@@ -1,5 +1,5 @@
 WidgetMetadata = {
-  id: 'zhenxiang.makka', title: '臻享解析', author: '𝙈𝙖𝙠𝙠𝙖𝙋𝙖𝙠𝙠𝙖', version: '1.0.2', requiredVersion: '0.0.7',
+  id: 'zhenxiang.makka', title: '臻享解析', author: '𝙈𝙖𝙠𝙠𝙖𝙋𝙖𝙠𝙠𝙖', version: '1.0.4', requiredVersion: '0.0.7',
   contentType: 'video', continuousPlay: true,
   iconurl: 'https://raw.githubusercontent.com/MakkaPakka518/Icon/refs/heads/main/Rex_vip.png',
   description: '各平台VIP解析（臻享线）：腾讯视频、爱奇艺、优酷、芒果TV、B站片源一站聚合，热门剧集、电影、综艺、动漫同步更新。支持分类片库、搜索、详情选集与 TMDB 聚合，自动识别画质，可设置前置代理。',
@@ -715,25 +715,52 @@ async function buildStreams(episode, p, hint) {
 function singleEpisodeOf(title) {
 const text = clean(title);
 if (!text || /解说|预告|花絮/.test(text)) return null;
-let m = /^第\s*(\d+)\s*(?:集|话|話|回|期)\s*[《\u3010]([^\u300b\u3011]{2,60})[》\u3011]/.exec(text);
-if (m) return {series: clean(m[2]), episode: Number(m[1])};
-m = /^[《\u3010]([^\u300b\u3011]{2,60})[》\u3011]\s*第\s*(\d+)\s*(?:集|话|話|回|期)(?:\s|[-—:：]|$)/.exec(text);
-if (m) return {series: clean(m[1]), episode: Number(m[2])};
+let m = /^第\s*(\d+)\s*(?:集|话|話|回|期)\s*(?:[（(]\s*(上|中|下)\s*[）)]|(上|中|下))?\s*[《\u3010]([^\u300b\u3011]{2,60})[》\u3011]/.exec(text);
+if (m) return {series: clean(m[4]), episode: Number(m[1]), sub: m[2] || m[3] || ''};
+m = /^[《\u3010]([^\u300b\u3011]{2,60})[》\u3011]\s*第\s*(\d+)\s*(?:集|话|話|回|期)\s*(?:[（(]\s*(上|中|下)\s*[）)]|(上|中|下))?(?:\s|[-—:：]|$)/.exec(text);
+if (m) return {series: clean(m[1]), episode: Number(m[2]), sub: m[3] || m[4] || ''};
 m = /^一口气看完\s*[\u3010《]([^\u3011》]{2,60})[\u3011》]\s*[（(](\d+)[）)]/.exec(text);
 if (m) return {series: clean(m[1]), episode: Number(m[2]), part: true};
-m = /^([^《》\u3010\u3011:：]{2,60}?)\s*[:：]\s*第\s*(\d+)\s*(?:集|话|話|回|期)(?:\s|[-—]|$)/.exec(text);
-if (m &&!/第\s*\d+\s*(?:集|话|話|回|期)/.test(m[1])) return {series: clean(m[1]), episode: Number(m[2])};
-m = /^([^《》\u3010\u3011]{2,60}?)\s+第\s*(\d+)\s*(?:集|话|話|回|期)(?:\s|[-—:：]|$)/.exec(text);
-if (m &&!/第\s*\d+\s*(?:集|话|話|回|期)/.test(m[1])) return {series: clean(m[1]), episode: Number(m[2])};
+m = /^([^《》\u3010\u3011:：]{2,60}?)\s*[:：]\s*第\s*(\d+)\s*(?:集|话|話|回|期)\s*(?:[（(]\s*(上|中|下)\s*[）)]|(上|中|下))?(?:\s|[-—]|$)/.exec(text);
+if (m &&!/第\s*\d+\s*(?:集|话|話|回|期)/.test(m[1])) return {series: clean(m[1]), episode: Number(m[2]), sub: m[3] || m[4] || ''};
+m = /^([^《》\u3010\u3011]{2,60}?)\s+第\s*(\d+)\s*(?:集|话|話|回|期)\s*(?:[（(]\s*(上|中|下)\s*[）)]|(上|中|下))?(?:\s|[-—:：]|$)/.exec(text);
+if (m &&!/第\s*\d+\s*(?:集|话|話|回|期)/.test(m[1])) return {series: clean(m[1]), episode: Number(m[2]), sub: m[3] || m[4] || ''};
+m = /^([^《》\u3010\u3011:：]{2,60}?)第\s*(\d+)\s*(?:集|话|話|回|期)\s*(上|中|下)?(?:\s|[-—:：]|$)/.exec(text);
+if (m &&!/第\s*\d+\s*(?:集|话|話|回|期)/.test(m[1])) return {series: clean(m[1]), episode: Number(m[2]), sub: m[3] || ''};
 return null;
 }
 function aggNorm(value) { return clean(value).replace(/[\s·・:：,，.。!！?？'"“”‘’\-—_]/g, '').toLowerCase();}
-function singleRowOf(row) {
+
+// 无剧名单集（如「83下：…」「137上：…」「第12集 …」）：标题不带剧名，
+// 只能用搜索关键词作剧名聚合；关键词太短/泛词时不聚合，防误伤。
+function bareEpisodeOf(title) {
+const text = clean(title);
+if (!text || /解说|预告|花絮/.test(text)) return null;
+let m = /^(?:第\s*)?(\d{1,4})\s*(上|中|下)\s*(?:集\s*)?[:：\-—]/.exec(text);
+if (m) return {episode: Number(m[1]), sub: m[2]};
+m = /^第\s*(\d{1,4})\s*(?:集|话|話|回|期)\s*(?:[（(]\s*(上|中|下)\s*[）)]|(上|中|下))?(?:\s*[:：\-—]|\s+\S|$)/.exec(text);
+if (m) return {episode: Number(m[1]), sub: m[2] || m[3] || ''};
+m = /^(\d{1,4})\s*(?:集|话|話|回|期)\s*(上|中|下)?\s*[:：\-—]/.exec(text);
+if (m) return {episode: Number(m[1]), sub: m[2] || ''};
+m = /^EP\s*(\d{1,4})(?:\s*[:：\-—]|\s+\S|$)/i.exec(text);
+if (m) return {episode: Number(m[1]), sub: ''};
+return null;
+}
+function aggKeywordOk(keyword) {
+const key = aggNorm(keyword);
+if (key.length < 3 || /^\d+$/.test(key)) return false;
+return !/^(电视剧|短剧|漫剧|动漫|动画|电影|综艺|纪录片|最新|热门|推荐|全部|合集|更新|国产剧|韩剧|美剧|日剧|港剧|台剧|泰剧)$/.test(key);
+}
+function epKeyOf(parsed) { return parsed.episode + (parsed.sub || '');}
+function subOrderOf(parsed) { return parsed.sub === '上' ? 0 : parsed.sub === '中' ? 1 : parsed.sub === '下' ? 2 : 0;}
+function singleRowOf(row, keyword) {
 if (!row ||!row.vod ||!Array.isArray(row.episodes) || row.episodes.length!== 1) return null;
 if (row.episodes[0] && row.episodes[0].extra) return null;
 const parsed = singleEpisodeOf(row.vod.vod_name);
-if (!parsed ||!parsed.series ||!(parsed.episode > 0)) return null;
-return parsed;
+if (parsed && parsed.series && parsed.episode > 0) return parsed;
+const bare = bareEpisodeOf(row.vod.vod_name);
+if (bare && bare.episode > 0 && aggKeywordOk(keyword)) return {series: clean(keyword), episode: bare.episode, sub: bare.sub, bare: true};
+return null;
 }
 function aggBadge(count) { return '单集合集 · 共' + count + '集';}
 function aggItemOf(firstRow, series, count, p) {
@@ -746,15 +773,15 @@ subtitle: badge, episodeText: badge, durationText: badge,
 description: badge + (base.description? ' · ' + base.description: '')};
 }
 // rows: [{vod, episodes}]，整剧条目原样保留顺序；同剧单集只在首个单集位置出一条合集。
-function aggregateSearch(rows, p) {
+function aggregateSearch(rows, p, keyword) {
 const groups = new Map();
 for (const row of rows) {
-const parsed = singleRowOf(row);
+const parsed = singleRowOf(row, keyword);
 row._single = parsed;
 if (!parsed) continue;
 const key = aggNorm(parsed.series);
 if (!groups.has(key)) groups.set(key, {series: parsed.series, episodes: new Set()});
-groups.get(key).episodes.add(parsed.episode);
+groups.get(key).episodes.add(epKeyOf(parsed));
 }
 if (!groups.size) return rows.map(row => itemOf(row.vod, row.itemEpisodes !== undefined ? row.itemEpisodes : row.episodes, p)).filter(Boolean);
 const emitted = new Set(), out = [];
@@ -777,19 +804,20 @@ return out;
 // 同集多条单集 = 多线路，逐条列出供选择。按集号排序。
 function buildAggDetail(rows, series, p) {
 const sorted = rows.slice().sort((a, b) =>
-(a.parsed.episode - b.parsed.episode) || (Number(a.vod.vod_id) - Number(b.vod.vod_id)));
-const distinct = new Set(sorted.map(row => row.parsed.episode));
+(a.parsed.episode - b.parsed.episode) || (subOrderOf(a.parsed) - subOrderOf(b.parsed)) || (Number(a.vod.vod_id) - Number(b.vod.vod_id)));
+const distinct = new Set(sorted.map(row => epKeyOf(row.parsed)));
 const item = aggItemOf(sorted[0], series, distinct.size, p);
 if (!item) return [];
 const perEpisode = new Map();
-for (const row of sorted) perEpisode.set(row.parsed.episode, (perEpisode.get(row.parsed.episode) || 0) + 1);
+for (const row of sorted) perEpisode.set(epKeyOf(row.parsed), (perEpisode.get(epKeyOf(row.parsed)) || 0) + 1);
 const seenPerEpisode = new Map();
 item.episodeItems = sorted.map(row => {
 const ep = row.parsed.episode;
-const lineIndex = (seenPerEpisode.get(ep) || 0) + 1;
-seenPerEpisode.set(ep, lineIndex);
-const multi = perEpisode.get(ep) > 1;
-const label = (row.parsed.part? '第' + ep + '部分': '第' + ep + '集') + (multi? ' · 线路' + lineIndex: '');
+const epKey = epKeyOf(row.parsed);
+const lineIndex = (seenPerEpisode.get(epKey) || 0) + 1;
+seenPerEpisode.set(epKey, lineIndex);
+const multi = perEpisode.get(epKey) > 1;
+const label = (row.parsed.part? '第' + ep + '部分': '第' + ep + '集' + (row.parsed.sub || '')) + (multi? ' · 线路' + lineIndex: '');
 const playIndex = Math.max(1, (row.episodes || []).length? 1: 1);
 const link = 'zx:play:' + row.vod.vod_id + ':' + playIndex + (p? ':via': '');
 return {id: link, link, type: 'url', title: label, posterPath: item.posterPath,
@@ -815,7 +843,7 @@ rows.forEach(vod => seen.add(String(vod.vod_id)));
 const details = await batchDetails(rows.map(vod => vod.vod_id), p);
 for (const vod of details) {
 const row = {vod, episodes: buildEpisodes(parseGroups(vod))};
-const parsed = singleRowOf(row);
+const parsed = singleRowOf(row, series);
 if (parsed && aggNorm(parsed.series) === target) out.push({...row, parsed});
 }
 if ((data.list || []).length < 20) break;
@@ -847,7 +875,7 @@ async function search(params = {}) {
     // ac=list 只有基本字段，批量详情补海报/年份并确认确有平台 VIP 线
     const details = await batchDetails(rows.map(vod => vod.vod_id), p);
     if (!details.length) return rows.map(vod => itemOf(vod, null, p)).filter(Boolean);
-    return aggregateSearch(details.map(vod => ({vod, episodes: buildEpisodes(parseGroups(vod))})).filter(row => row.episodes.length), p);
+    return aggregateSearch(details.map(vod => ({vod, episodes: buildEpisodes(parseGroups(vod))})).filter(row => row.episodes.length), p, keyword);
   } catch (error) {
     throw Error(clean(error && error.message) || '[臻享解析] 搜索失败');
   }
