@@ -1,7 +1,7 @@
 var WidgetMetadata = {
   "id": "rex.danmu.makka.direct",
-  "title": "弹幕 Pro（五源直连）",
-  "version": "1.0.6",
+  "title": "国内源弹幕",
+  "version": "1.0.7",
   "requiredVersion": "0.0.2",
   "description": "自带腾讯、爱奇艺、优酷、芒果、巴哈五个直连弹幕源，无需填写弹幕 API；支持台湾繁简转换、颜色比例、弹幕屏蔽词、搜索结果屏蔽、数量上限；可选填写额外补充 API 获取内置源之外平台的弹幕。",
   "author": "𝙈𝙖𝙠𝙠𝙖𝙋𝙖𝙠𝙠𝙖",
@@ -9,7 +9,7 @@ var WidgetMetadata = {
   "iconurl": "https://assets.rexnow.tv/scripts/rex-icon.png",
   "i18n": {
     "en": {
-      "弹幕 Pro（五源直连）": "Danmu Pro (5 Built-in Sources)",
+      "国内源弹幕": "Domestic Source Danmu",
       "搜索弹幕": "Search Danmu",
       "获取详情": "Get Details",
       "获取弹幕": "Get Danmu",
@@ -24,7 +24,7 @@ var WidgetMetadata = {
       "弹幕数量上限": "Danmu Count Limit"
     },
     "zh-Hant": {
-      "弹幕 Pro（五源直连）": "彈幕 Pro（五源直連）",
+      "国内源弹幕": "國內源彈幕",
       "搜索弹幕": "搜尋彈幕",
       "获取详情": "取得詳情",
       "获取弹幕": "取得彈幕",
