@@ -1,7 +1,7 @@
 var WidgetMetadata = {
   "id": "rex.danmu.makka.direct",
-  "title": "国内源弹幕",
-  "version": "1.0.10",
+  "title": "自用弹幕",
+  "version": "2.0.1",
   "requiredVersion": "0.0.2",
   "description": "自带腾讯、爱奇艺、优酷、芒果、巴哈五个直连弹幕源，无需填写弹幕 API；支持台湾繁简转换、颜色比例、弹幕屏蔽词、搜索结果屏蔽、数量上限；可选填写额外补充 API 获取内置源之外平台的弹幕。",
   "author": "𝙈𝙖𝙠𝙠𝙖𝙋𝙖𝙠𝙠𝙖",
