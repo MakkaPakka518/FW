@@ -1,5 +1,5 @@
 var WidgetMetadata = {
-  "id": "rex.danmu.makka.direct",
+  "id": "rex.danmu.makka.self",
   "title": "自用弹幕",
   "version": "2.0.1",
   "requiredVersion": "0.0.2",
