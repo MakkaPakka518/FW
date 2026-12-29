@@ -1,9 +1,9 @@
 var WidgetMetadata = {
-  "id": "rex.danmu.makka.self",
-  "title": "自用弹幕",
-  "version": "2.2.4",
+  "id": "rex.danmu.makka.direct",
+  "title": "国内源弹幕",
+  "version": "1.2.3",
   "requiredVersion": "0.1.0",
-  "description": "自带腾讯、爱奇艺、优酷、芒果、巴哈、B站六个直连弹幕源，B站与巴哈弹幕源可独立开关；无需填写弹幕 API；支持 B 站扫码登录、台湾繁简转换、颜色比例、弹幕屏蔽词、搜索结果屏蔽、数量上限；可选填写额外补充 API 获取内置源之外平台的弹幕。",
+  "description": "自带腾讯、爱奇艺、优酷、芒果、巴哈、B站六个直连弹幕源，B站与巴哈弹幕源可独立开关；无需填写弹幕 API；支持按分集篇名本地自动匹配、B 站扫码登录、台湾繁简转换、颜色比例、弹幕屏蔽词、搜索结果屏蔽、数量上限；可选填写额外补充 API 获取内置源之外平台的弹幕。",
   "author": "𝙈𝙖𝙠𝙠𝙖𝙋𝙖𝙠𝙠𝙖",
   "site": "https://t.me/MakkaPakkaOvO",
   "iconurl": "https://assets.rexnow.tv/scripts/rex-icon.png",
@@ -234,7 +234,7 @@ var WidgetMetadata = {
     }
   ]
 };
-// 本文件为 1.2.2 未压缩可读构建：保留变量/函数结构，在 1.2.1 基础上隐藏补充源默认域名并新增 B站/巴哈弹幕源独立开关。
+// 本文件为 1.2.3 未压缩可读构建：在 1.2.2 基础上增强本地自动匹配，支持分集篇名/弧光标题命中。
 // 下面仍会有少量超长字符串，它们是内嵌数据（台湾繁简词表、Brotli 字典），不是可执行代码。
 
 var __defProp2 = Object.defineProperty;
@@ -8249,6 +8249,8 @@ async function searchExtraServer(source, keyword) {
           id: String(rawId)
         }),
         animeTitle: `${title} - ${source.title}`,
+        _searchTitle: title,
+        _searchAliases: Array.isArray(item.aliases) ? item.aliases.slice(0, 12) : [],
         type: item.typeDescription || item.type || "",
         year: item.startDate ? String(item.startDate).slice(0, 4) : item.year ? String(item.year) : "",
         imageUrl: item.imageUrl || "",
@@ -8385,11 +8387,67 @@ function buildSearchQueryMeta(keyword, seasonHint) {
   return { baseNorm: normalizeMatchText(baseText) || normalizeMatchText(raw), season: season === null || season === void 0 ? null : season };
 }
 __name(buildSearchQueryMeta, "buildSearchQueryMeta");
+function cleanTitleDecorationsForLocalMatch(value) {
+  let text = cleanHtmlText(value).trim();
+  for (let index = 0; index < 4; index++) {
+    let next = text.replace(SOURCE_SUFFIX_PATTERN, "").replace(/\s*【[^】]*】\s*$/, "").replace(/\s*-\s*补充源\d*$/, "").trim();
+    if (next === text) break;
+    text = next;
+  }
+  return text;
+}
+__name(cleanTitleDecorationsForLocalMatch, "cleanTitleDecorationsForLocalMatch");
 function getTitleSeasonMeta(title) {
-  let raw = String(title || "").trim(), parsed = extractSeasonNumberFromAnimeTitle(raw), base = parsed && parsed.baseTitle ? normalizeMatchText(parsed.baseTitle) : "";
+  let raw = cleanTitleDecorationsForLocalMatch(title), parsed = extractSeasonNumberFromAnimeTitle(raw), base = parsed && parsed.baseTitle ? normalizeMatchText(parsed.baseTitle) : "";
   return base ? { baseNorm: base, season: parsed.season === void 0 ? null : parsed.season } : { baseNorm: normalizeMatchText(raw), season: null };
 }
 __name(getTitleSeasonMeta, "getTitleSeasonMeta");
+function extractArcTitleInfo(text, seriesText) {
+  let raw = cleanHtmlText(text || "").trim();
+  if (!raw) return null;
+  let series = cleanHtmlText(seriesText || "").trim();
+  if (series && raw.startsWith(series)) raw = raw.slice(series.length).trim();
+  let hadEpisodeMarker = /第\s*\d+\s*[集话話回期]/.test(raw);
+  hadEpisodeMarker && (raw = raw.replace(/第\s*\d+\s*[集话話回期]/g, " "));
+  raw = raw.replace(/^\s*[-—–·:：|]\s*/, "").trim();
+  let localEpisode = null, tailMatch = raw.match(/(?:^|[\s\-_—–·:：|])(?:EP?|Episode)?\s*(\d{1,4})\s*$/i);
+  if (tailMatch) {
+    localEpisode = parseInt(tailMatch[1], 10), raw = raw.slice(0, tailMatch.index).trim();
+  } else {
+    let gluedMatch = raw.match(/^(.*?[\u4e00-\u9fff\u3040-\u30ff])(\d{1,4})$/);
+    gluedMatch && (localEpisode = parseInt(gluedMatch[2], 10), raw = gluedMatch[1].trim());
+  }
+  raw = raw.replace(/[\s\-_—–·:：|]+$/, "").trim();
+  let arcNorm = normalizeMatchText(raw);
+  return !arcNorm || /^\d+$/.test(arcNorm) ? null : { arcNorm, raw, hadEpisodeMarker, localEpisode };
+}
+__name(extractArcTitleInfo, "extractArcTitleInfo");
+function buildLocalMatchQueryMeta(queryInfo, params, keyword) {
+  let result = { ...queryInfo, seriesNorm: "", arcNorm: "", combinedNorm: "", arcEpisode: null }, paramsObj = params || {}, seriesText = cleanHtmlText(paramsObj.seriesName || "").trim(), seriesMeta = seriesText ? buildSearchQueryMeta(seriesText, paramsObj.season) : null, seriesNorm = seriesMeta && seriesMeta.baseNorm || "";
+  if (!seriesNorm) {
+    let prefixMatch = String(keyword || "").trim().match(/^(.*?)\s*第\s*\d+\s*[集话話回期]/);
+    prefixMatch && prefixMatch[1] && (seriesNorm = normalizeMatchText(stripSeasonSuffixForSearch(prefixMatch[1])));
+  }
+  result.seriesNorm = seriesNorm;
+  let episodeName = cleanHtmlText(paramsObj.episodeName || "").trim(), titleText = cleanHtmlText(paramsObj.title || "").trim(), rawQuery = cleanHtmlText(keyword || "").trim(), candidates = [];
+  episodeName && candidates.push({ text: episodeName, explicitEpisode: true });
+  titleText && titleText !== episodeName && titleText !== seriesText && candidates.push({ text: titleText, explicitEpisode: true });
+  rawQuery && rawQuery !== titleText && rawQuery !== seriesText && rawQuery !== episodeName && candidates.push({ text: rawQuery, explicitEpisode: false });
+  for (let candidate of candidates) {
+    let hasEpisodeMarker = /第\s*\d+\s*[集话話回期]|(?:^|\s)EP?\s*\d+/i.test(candidate.text);
+    if (!candidate.explicitEpisode && !hasEpisodeMarker) continue;
+    let arc = extractArcTitleInfo(candidate.text, seriesText);
+    if (!arc) continue;
+    let arcNorm = arc.arcNorm;
+    if (seriesNorm && arcNorm.startsWith(seriesNorm) && arcNorm.length > seriesNorm.length)
+      arcNorm = arcNorm.slice(seriesNorm.length);
+    if (!arcNorm || arcNorm.length < 2 || /^(?:第\d+[季期部]|s\d+|season\d+|part\d+)$/i.test(arcNorm)) continue;
+    result.arcNorm = arcNorm, result.combinedNorm = seriesNorm ? `${seriesNorm}${arcNorm}` : arcNorm, result.arcEpisode = arc.localEpisode || null;
+    break;
+  }
+  return result;
+}
+__name(buildLocalMatchQueryMeta, "buildLocalMatchQueryMeta");
 function isRawRelevant(sourceKey, raw, keyword, queryInfo) {
   let info = queryInfo || buildSearchQueryMeta(keyword), query = info.baseNorm;
   if (!query) return false;
@@ -8943,34 +9001,46 @@ function getLocalSearchCandidateTitles(anime, metaCache) {
   if (anime && Array.isArray(anime._searchAliases))
     anime._searchAliases.forEach(add);
   if (titles.length === 0) {
-    let fallback = String(anime && anime.animeTitle || "").replace(/\s+·\s+[^·]+$/, "").replace(/\s*\(\d{4}\)\s*$/, "").trim();
+    let fallback = cleanTitleDecorationsForLocalMatch(String(anime && anime.animeTitle || "").replace(/\s+·\s+[^·]+$/, "").trim());
     add(fallback);
   }
   return titles;
 }
 __name(getLocalSearchCandidateTitles, "getLocalSearchCandidateTitles");
-function getLocalTargetEpisode(params) {
+function getLocalTargetEpisode(params, queryInfo) {
   let episode = Number.parseInt(String((params && params.episode) ?? "").trim(), 10);
   if (Number.isFinite(episode) && episode > 0) return episode;
+  let arcEpisode = Number.parseInt(String(queryInfo && queryInfo.arcEpisode != null ? queryInfo.arcEpisode : ""), 10);
+  if (Number.isFinite(arcEpisode) && arcEpisode > 0) return arcEpisode;
   return String(params && params.type || "").toLowerCase() === "movie" ? 1 : null;
 }
 __name(getLocalTargetEpisode, "getLocalTargetEpisode");
+function isLocalArcCandidateMatch(baseNorm, queryInfo) {
+  let arcNorm = queryInfo && queryInfo.arcNorm;
+  if (!arcNorm || arcNorm.length < 2) return false;
+  if (baseNorm === arcNorm || queryInfo.combinedNorm && baseNorm === queryInfo.combinedNorm) return true;
+  return arcNorm.length >= 3 && baseNorm.includes(arcNorm);
+}
+__name(isLocalArcCandidateMatch, "isLocalArcCandidateMatch");
 function scoreLocalAutoCandidate(anime, index, params, queryInfo, metaCache, movieKey) {
   if (!anime || !anime.animeId || !queryInfo || !queryInfo.baseNorm) return null;
-  let paramsType = String(params && params.type || "").toLowerCase(), candidateType = String(anime._searchType || anime.type || ""), foundSeason = null;
+  let paramsType = String(params && params.type || "").toLowerCase(), candidateType = String(anime._searchType || anime.type || ""), matched = null, matchedPriority = -1;
   for (let title of getLocalSearchCandidateTitles(anime, metaCache)) {
     let parsed = getTitleSeasonMeta(title);
     if (!parsed) continue;
+    let exactBase = parsed.baseNorm === queryInfo.baseNorm, arcHit = paramsType !== "movie" && isLocalArcCandidateMatch(parsed.baseNorm, queryInfo), extendedTitleHit = paramsType !== "movie" && exactBase && !!(queryInfo.seriesNorm && queryInfo.baseNorm !== queryInfo.seriesNorm), specificHit = arcHit || extendedTitleHit;
     if (paramsType === "movie") {
-      if (!movieKey || normalizeMovieTitleForAuto(title) !== movieKey) continue;
-    } else if (parsed.baseNorm !== queryInfo.baseNorm) continue;
+      if (!movieKey || normalizeMovieTitleForAuto(cleanTitleDecorationsForLocalMatch(title)) !== movieKey) continue;
+    } else if (!specificHit && !exactBase) continue;
     let season = parsed.season === null || parsed.season === void 0 ? 1 : parsed.season;
-    if (queryInfo.season !== null && queryInfo.season !== void 0 && season !== queryInfo.season) continue;
-    foundSeason = season;
-    break;
+    if (!specificHit && queryInfo.season !== null && queryInfo.season !== void 0 && season !== queryInfo.season) continue;
+    let priority = (arcHit ? 4 : extendedTitleHit ? 3 : 0) + (parsed.baseNorm === (queryInfo.combinedNorm || queryInfo.baseNorm) ? 2 : 1);
+    if (priority > matchedPriority)
+      matched = { parsed, arcHit: specificHit, season }, matchedPriority = priority;
   }
-  if (foundSeason === null) return null;
+  if (!matched) return null;
   let score = 100, movie = isLocalMovieType(candidateType), episodeCount = Number(anime.episodeCount), requestedEpisode = Number(params && params.episode);
+  if (matched.arcHit) score += 30;
   if (paramsType === "movie") {
     if (!movie && Number.isFinite(episodeCount) && episodeCount > 1) return null;
     score += movie ? 15 : -5;
@@ -8978,7 +9048,7 @@ function scoreLocalAutoCandidate(anime, index, params, queryInfo, metaCache, mov
     if (movie) score -= 10;
     else score += 3;
   }
-  if (Number.isFinite(requestedEpisode) && requestedEpisode > 0 && Number.isFinite(episodeCount) && episodeCount > 0 && episodeCount < requestedEpisode)
+  if (!matched.arcHit && Number.isFinite(requestedEpisode) && requestedEpisode > 0 && Number.isFinite(episodeCount) && episodeCount > 0 && episodeCount < requestedEpisode)
     return null;
   let sourceRank = Object.keys(SOURCE_DEFS).indexOf(anime.source);
   sourceRank < 0 && (sourceRank = 50 + index);
@@ -8986,8 +9056,9 @@ function scoreLocalAutoCandidate(anime, index, params, queryInfo, metaCache, mov
     anime,
     index,
     score,
-    baseNorm: queryInfo.baseNorm,
-    seasonKey: foundSeason,
+    baseNorm: matched.parsed.baseNorm,
+    matchedByArc: matched.arcHit,
+    seasonKey: matched.season,
     year: String(anime._searchYear || anime.year || "").trim(),
     typeGroup: movie ? "movie" : "tv",
     sourceRank
@@ -9004,16 +9075,24 @@ function resolveLocalAutoMatch(animes, params, queryInfo, metaCache) {
   scored.sort((a, b) => b.score - a.score || a.sourceRank - b.sourceRank || a.index - b.index);
   let top = scored[0], tied = scored.filter((item) => item.score === top.score), equivalent = /* @__PURE__ */ __name((a, b) => a.baseNorm === b.baseNorm && a.seasonKey === b.seasonKey && a.typeGroup === b.typeGroup && (a.typeGroup === "movie" || !a.year || !b.year || a.year === b.year), "equivalent");
   if (!tied.every((item) => item === top || equivalent(item, top))) return null;
-  return { best: top, targetEpisode: getLocalTargetEpisode(params) };
+  return {
+    best: top,
+    targetEpisode: getLocalTargetEpisode(params, queryInfo),
+    arcMatched: !!top.matchedByArc,
+    arcEpisode: queryInfo.arcEpisode || null,
+    season: top.matchedByArc ? null : queryInfo.season
+  };
 }
 __name(resolveLocalAutoMatch, "resolveLocalAutoMatch");
-function buildLocalMatchedEpisode(anime, queryInfo, targetEpisode) {
+function buildLocalMatchedEpisode(anime, queryInfo, targetEpisode, altEpisode) {
   if (!anime || !anime.animeId || !(targetEpisode > 0)) return null;
   let token = encodeToken(AUTO_EPISODE_PREFIX, {
     a: anime.animeId,
     s: anime.source,
     se: queryInfo && queryInfo.season !== null && queryInfo.season !== void 0 ? queryInfo.season : null,
-    ep: targetEpisode
+    ep: targetEpisode,
+    alt: altEpisode > 0 && altEpisode !== targetEpisode ? altEpisode : null,
+    arc: queryInfo && queryInfo.arcNorm || ""
   });
   return {
     episodeId: token,
@@ -9022,18 +9101,35 @@ function buildLocalMatchedEpisode(anime, queryInfo, targetEpisode) {
   };
 }
 __name(buildLocalMatchedEpisode, "buildLocalMatchedEpisode");
-async function findLocalMatchedEpisode(anime, queryInfo, params, targetEpisode) {
+function findEpisodeByNumber(list, number) {
+  return number > 0 ? list.find((episode) => episode && /^\d+$/.test(String(episode.episodeNumber || "")) && Number(episode.episodeNumber) === number) || null : null;
+}
+__name(findEpisodeByNumber, "findEpisodeByNumber");
+function findEpisodeByArcTitle(list, queryInfo, localEpisode) {
+  let arcNorm = queryInfo && queryInfo.arcNorm;
+  if (!arcNorm || arcNorm.length < 2) return null;
+  if (localEpisode <= 0)
+    return list.find((episode) => episode && episode.episodeId && normalizeMatchText(episode.episodeTitle).includes(arcNorm)) || null;
+  let padded = String(localEpisode).padStart(2, "0");
+  return list.find((episode) => {
+    if (!episode || !episode.episodeId) return false;
+    let titleNorm = normalizeMatchText(episode.episodeTitle);
+    return titleNorm.includes(arcNorm) && (titleNorm.includes(padded) || titleNorm.includes(String(localEpisode)));
+  }) || null;
+}
+__name(findEpisodeByArcTitle, "findEpisodeByArcTitle");
+async function findLocalMatchedEpisode(anime, queryInfo, params, targetEpisode, altEpisode) {
   if (!anime || !anime.animeId || !(targetEpisode > 0)) return null;
   try {
     let episodes = await getDetailById({
       ...(params || {}),
       animeId: anime.animeId,
       season: queryInfo && queryInfo.season !== null && queryInfo.season !== void 0 ? queryInfo.season : ""
-    }), list = Array.isArray(episodes) ? episodes : [], target = list.find((episode) => episode && /^\d+$/.test(String(episode.episodeNumber || "")) && Number(episode.episodeNumber) === targetEpisode) || null;
+    }), list = Array.isArray(episodes) ? episodes : [], target = findEpisodeByNumber(list, targetEpisode) || findEpisodeByNumber(list, altEpisode) || findEpisodeByArcTitle(list, queryInfo, altEpisode || targetEpisode);
     if (target && target.episodeId)
       return {
         episodeId: target.episodeId,
-        episodeTitle: target.episodeTitle || `第${targetEpisode}集`,
+        episodeTitle: target.episodeTitle || `第${target.episodeNumber || targetEpisode}集`,
         episodeNumber: String(target.episodeNumber || targetEpisode)
       };
   } catch (error) {
@@ -9048,16 +9144,16 @@ async function resolveAutoEpisodeCommentId(commentId, params) {
   if (cached) return cached;
   let token = decodeToken(AUTO_EPISODE_PREFIX, commentId);
   if (!token || !token.a) throw new Error("无效的自动匹配分集 ID");
-  let targetEpisode = Number.parseInt(String(token.ep), 10), episodes = await getDetailById({
+  let targetEpisode = Number.parseInt(String(token.ep), 10), altEpisode = Number.parseInt(String(token.alt), 10), episodes = await getDetailById({
     ...(params || {}),
     animeId: token.a,
     season: token.se !== null && token.se !== void 0 ? token.se : ""
   }), list = Array.isArray(episodes) ? episodes : [], target = null;
-  if (targetEpisode > 0)
-    target = list.find((episode) => episode && /^\d+$/.test(String(episode.episodeNumber || "")) && Number(episode.episodeNumber) === targetEpisode) || null;
-  else
-    target = list.find((episode) => episode && /^\d+$/.test(String(episode.episodeNumber || "")) && Number(episode.episodeNumber) > 0) || list[0] || null;
-  if (!target || !target.episodeId) throw new Error(`未找到自动匹配的第${targetEpisode > 0 ? targetEpisode : 1}集`);
+  target = targetEpisode > 0 ? findEpisodeByNumber(list, targetEpisode) : null;
+  !target && altEpisode > 0 && (target = findEpisodeByNumber(list, altEpisode));
+  !target && token.arc && (target = findEpisodeByArcTitle(list, { arcNorm: token.arc }, altEpisode || targetEpisode));
+  !target && !(targetEpisode > 0) && !(altEpisode > 0) && (target = findEpisodeByNumber(list, Number(list.find((episode) => episode && /^\d+$/.test(String(episode.episodeNumber || "")) && Number(episode.episodeNumber) > 0)?.episodeNumber)) || list[0] || null);
+  if (!target || !target.episodeId) throw new Error(`未找到自动匹配的第${targetEpisode > 0 ? targetEpisode : altEpisode > 0 ? altEpisode : 1}集`);
   let resolved = target.episodeId;
   MEM_AUTO_IDS.set(commentId, resolved);
   if (MEM_AUTO_IDS.size > 32) {
@@ -9072,7 +9168,7 @@ async function searchDanmu(params) {
   applyBilibiliCookie(params);
   let query = String(params && (params.title || params.seriesName || params.keyword) || "").trim();
   if (!query) return { animes: [] };
-  let queryMeta = buildSearchQueryMeta(query, params && params.season), queryKey = `${normalizeMatchText(query) || query.toLowerCase()}|s${queryMeta.season === null ? "any" : queryMeta.season}`, enabledBuiltinSources = getEnabledBuiltinSourceKeys(params), extraServers = isExtraServerEnabled(params && params.serverEnabled) ? getExtraServers(params && params.server) : [], sourceCache = await loadTtlCache(SEARCH_CACHE_KEY, MAX_SEARCH_CACHE, SEARCH_CACHE_TTL_MS), freshEntries = {}, builtinPromise = searchBuiltinInternal(query, { queryKey, sourceCache, season: queryMeta.season, sourceKeys: enabledBuiltinSources }).catch((error) => (console.log(`[直连弹幕] 内置源搜索失败: ${error && (error.message || error)}`), { animes: [], metaMap: {}, freshSources: {} })), extraPromises = extraServers.map(async (source) => {
+  let queryMeta = buildSearchQueryMeta(query, params && params.season), localQueryMeta = buildLocalMatchQueryMeta(queryMeta, params || {}, query), queryKey = `${normalizeMatchText(query) || query.toLowerCase()}|s${queryMeta.season === null ? "any" : queryMeta.season}`, enabledBuiltinSources = getEnabledBuiltinSourceKeys(params), extraServers = isExtraServerEnabled(params && params.serverEnabled) ? getExtraServers(params && params.server) : [], sourceCache = await loadTtlCache(SEARCH_CACHE_KEY, MAX_SEARCH_CACHE, SEARCH_CACHE_TTL_MS), freshEntries = {}, builtinPromise = searchBuiltinInternal(query, { queryKey, sourceCache, season: queryMeta.season, sourceKeys: enabledBuiltinSources }).catch((error) => (console.log(`[直连弹幕] 内置源搜索失败: ${error && (error.message || error)}`), { animes: [], metaMap: {}, freshSources: {} })), extraPromises = extraServers.map(async (source) => {
     let cacheKey = getExtraSourceSearchCacheKey(queryKey, source), cachedEntry = sourceCache[cacheKey];
     if (hasCachedSearchAnimes(cachedEntry)) return cachedEntry.value.animes;
     let group = await searchExtraServer(source, query);
@@ -9092,16 +9188,17 @@ async function searchDanmu(params) {
   metaChanged && await saveMetaMap(metaCache);
   let all = [...builtinResult.animes || []];
   for (let group of extraGroups) all.push(...group);
-  let sorted = all.map((anime, index) => ({ anime, index })).sort((a, b) => (b.anime._score || 0) - (a.anime._score || 0) || a.index - b.index).map((item) => item.anime), visible = filterAnimes(sorted, params && params.searchBlockKeywords), localMatch = resolveLocalAutoMatch(visible, params || {}, queryMeta, metaCache), hostTakesHint = String(params && params.rexDanmuMatchHint || "") === "1", matchedEpisode = null;
+  let sorted = all.map((anime, index) => ({ anime, index })).sort((a, b) => (b.anime._score || 0) - (a.anime._score || 0) || a.index - b.index).map((item) => item.anime), visible = filterAnimes(sorted, params && params.searchBlockKeywords), localMatch = resolveLocalAutoMatch(visible, params || {}, localQueryMeta, metaCache), hostTakesHint = String(params && params.rexDanmuMatchHint || "") === "1", matchedEpisode = null;
   if (localMatch && localMatch.best) {
     let best = localMatch.best.anime;
     if (hostTakesHint && localMatch.targetEpisode > 0) {
-      matchedEpisode = await findLocalMatchedEpisode(best, queryMeta, params || {}, localMatch.targetEpisode) || buildLocalMatchedEpisode(best, queryMeta, localMatch.targetEpisode);
+      let matchMeta = { ...localQueryMeta, season: localMatch.season }, altEpisode = localMatch.arcMatched && localMatch.arcEpisode > 0 && localMatch.arcEpisode !== localMatch.targetEpisode ? localMatch.arcEpisode : null;
+      matchedEpisode = await findLocalMatchedEpisode(best, matchMeta, params || {}, localMatch.targetEpisode, altEpisode) || buildLocalMatchedEpisode(best, matchMeta, localMatch.targetEpisode, altEpisode);
       visible = [best, ...visible.filter((item) => item !== best)];
-      console.log(`[直连弹幕] 本地自动匹配命中: ${best.animeTitle}`);
+      console.log(`[直连弹幕] 本地自动匹配命中: ${best.animeTitle}${localMatch.arcMatched ? "（篇名命中）" : ""}`);
     } else {
       visible = [best];
-      console.log(`[直连弹幕] 本地自动匹配命中并单条返回: ${best.animeTitle}`);
+      console.log(`[直连弹幕] 本地自动匹配命中并单条返回: ${best.animeTitle}${localMatch.arcMatched ? "（篇名命中）" : ""}`);
     }
   }
   let ordered = visible.map((item) => {
