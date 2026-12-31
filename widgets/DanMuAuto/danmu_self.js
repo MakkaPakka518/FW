@@ -1,7 +1,7 @@
 var WidgetMetadata = {
-  "id": "rex.danmu.makka.self",
+  "id": "rex.danmu.makka.direct",
   "title": "国内源弹幕",
-  "version": "2.2.6",
+  "version": "1.2.5",
   "requiredVersion": "0.1.0",
   "description": "自带腾讯、爱奇艺、优酷、芒果、巴哈、B站、人人、韩剧TV八个直连弹幕源，B站、巴哈、人人、韩剧TV默认关闭并可在设置中独立开启；无需填写弹幕 API；支持按分集篇名本地自动匹配、B 站扫码登录、台湾繁简转换、颜色比例、弹幕屏蔽词、搜索结果屏蔽、数量上限；可选填写额外补充 API 获取内置源之外平台的弹幕。",
   "author": "𝙈𝙖𝙠𝙠𝙖𝙋𝙖𝙠𝙠𝙖",
@@ -91,7 +91,7 @@ var WidgetMetadata = {
       "enumOptions": [
         {
           "title": "开启",
-          "value": "off"
+          "value": "on"
         },
         {
           "title": "关闭",
